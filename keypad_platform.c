@@ -58,11 +58,20 @@ static struct resource keypad_resources[] = {
     },
 };
 
+/* platform_device 必须带 release 回调，否则 rmmod 时内核报
+ * "Device ... does not have a release() function" 警告 */
+static void keypad_device_release(struct device *dev)
+{
+}
+
 static struct platform_device keypad_device = {
     .name  = "s5pv210-keypad",
     .id    = -1,
     .num_resources = ARRAY_SIZE(keypad_resources),
     .resource      = keypad_resources,
+    .dev = {
+        .release = keypad_device_release,
+    },
 };
 
 /* ---------------- 驱动私有状态 ---------------- */
@@ -170,15 +179,19 @@ static void keypad_timer_func(unsigned long data)
         cand_cnt = 0;
     }
 
-    if (cand_cnt >= 3 && cand_key != last_key) {
-        last_key = cand_key;
-        if (cand_key) {
+    if (cand_key) {
+        /* 连续 3 次一致（≈30ms）且和上次按下的键不同 → 上报一次 */
+        if (cand_cnt >= 3 && cand_key != last_key) {
+            last_key = cand_key;
             ring_buf[ring_w] = cand_key;
             ring_w = (ring_w + 1) % RING_SIZE;
             if (ring_cnt < RING_SIZE)
                 ring_cnt++;
             new_event = 1;
         }
+    } else if (cand_cnt >= 8) {
+        /* 松手确认：连续 8 次(≈80ms)无键才允许下次触发，滤掉触点抖动 */
+        last_key = 0;
     }
     spin_unlock_irqrestore(&keypad_lock, flags);
 
@@ -214,15 +227,25 @@ static ssize_t keypad_read(struct file *filp, char __user *ubuf,
         return 1;
     }
 
-    ret = wait_event_interruptible(key_wq, ring_cnt > 0);
-    if (ret)
-        return -ERESTARTSYS;
+    /*
+     * wait_event 的唤醒与取数据之间没有锁，可能被另一个读者抢先取空；
+     * 所以拿到锁后必须再检查一次 ring_cnt，空了就回去继续等。
+     */
+    for (;;) {
+        ret = wait_event_interruptible(key_wq, ring_cnt > 0);
+        if (ret)
+            return -ERESTARTSYS;
 
-    spin_lock_irqsave(&keypad_lock, flags);
-    k = ring_buf[ring_r];
-    ring_r = (ring_r + 1) % RING_SIZE;
-    ring_cnt--;
-    spin_unlock_irqrestore(&keypad_lock, flags);
+        spin_lock_irqsave(&keypad_lock, flags);
+        if (ring_cnt > 0) {
+            k = ring_buf[ring_r];
+            ring_r = (ring_r + 1) % RING_SIZE;
+            ring_cnt--;
+            spin_unlock_irqrestore(&keypad_lock, flags);
+            break;
+        }
+        spin_unlock_irqrestore(&keypad_lock, flags);
+    }
 
     if (copy_to_user(ubuf, &k, 1))
         return -EFAULT;
