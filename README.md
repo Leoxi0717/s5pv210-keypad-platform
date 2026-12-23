@@ -48,7 +48,7 @@ static struct platform_driver keypad_driver = {
 
 - `/dev/keypad` 字符设备：`read()` 阻塞等按键（返回 1 字节 ASCII）、`write()` 数码管显示、`ioctl(KEYPAD_IOC_CLEAR)` 清屏
 - 10ms 定时器扫描 + 连续 3 次一致消抖（≈30ms）
-- 测试程序 `test_keypad`：6 位密码锁，密码 123456，`*` 清空、`A` 退格、`#` 确认
+- 测试程序 `test_keypad`：6 位密码锁，密码 **123456**，`*` 清空、`A` 退格、`#` 确认
 
 ## 编译
 
@@ -76,7 +76,7 @@ rmmod keypad_platform # dmesg 应看到 "remove"
 
 ## 编译产物（已验证）
 
-- `keypad_platform.ko`（114548 B）— 2026-12-19 在虚拟机编译，**零警告**
+- `keypad_platform.ko`（114756 B）— 2026-12-22 在虚拟机编译，**零警告**
 - `test_keypad`（612464 B，静态链接）
 - vermagic：`3.0.8-FriendlyARM preempt mod_unload ARMv7`，与板子内核一致
 
